@@ -1,0 +1,11 @@
+services:
+  db:
+    image: postgres:16
+    environment: {POSTGRES_USER: concertx, POSTGRES_PASSWORD: concertx, POSTGRES_DB: concertx}
+    ports: ["5432:5432"]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "concertx"], interval: 3s, retries: 20}
+  api:
+    build: ./backend
+    environment: {DATABASE_URL: "postgresql+psycopg://concertx:concertx@db/concertx"}
+    ports: ["8000:8000"]
+    depends_on: {db: {condition: service_healthy}}
