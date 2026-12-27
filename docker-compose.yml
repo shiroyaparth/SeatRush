@@ -2,6 +2,7 @@ x-app: &app
   build: ./backend
   environment:
     DATABASE_URL: "postgresql+psycopg://seatrush:seatrush@db/seatrush"
+    TEST_DATABASE_URL: "postgresql+psycopg://seatrush:seatrush@db/seatrush_test"
     REDIS_URL: "redis://redis:6379/0"
   depends_on:
     db:

@@ -1,0 +1,36 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_USER: seatrush
+          POSTGRES_PASSWORD: seatrush
+          POSTGRES_DB: seatrush_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U seatrush -d seatrush_test"
+          --health-interval 3s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://seatrush:seatrush@localhost:5432/seatrush_test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest
+      - name: Check models match migrations
+        run: DATABASE_URL="$TEST_DATABASE_URL" alembic check
