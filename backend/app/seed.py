@@ -17,14 +17,29 @@ SECTIONS = [
 
 def seed() -> None:
     with Session.begin() as s:
-        if s.scalar(select(Concert.id)):
+        if s.scalar(
+            select(Concert.id).where(Concert.name == "SeatRush Live")
+        ):
             return  # never reset live inventory
-        c = Concert(name="SeatRush Live", venue="Narendra Modi Stadium, Ahmedabad",
-                    starts_at=datetime(2027, 11, 20, 13, 30, tzinfo=timezone.utc))
+
+        c = Concert(
+            name="SeatRush Live",
+            venue="Narendra Modi Stadium, Ahmedabad",
+            starts_at=datetime(2027, 11, 20, 13, 30, tzinfo=timezone.utc),
+        )
         s.add(c)
         s.flush()
-        s.add_all(TicketSection(concert_id=c.id, code=code, name=n, price_inr=p, total=t, available=t)
-                  for code, n, p, t in SECTIONS)
 
+        s.add_all(
+            TicketSection(
+                concert_id=c.id,
+                code=code,
+                name=n,
+                price_inr=p,
+                total=t,
+                available=t,
+            )
+            for code, n, p, t in SECTIONS
+        )
 if __name__ == "__main__":
     seed()
