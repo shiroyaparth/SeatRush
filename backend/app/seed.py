@@ -19,7 +19,7 @@ def seed() -> None:
     with Session.begin() as s:
         if s.scalar(select(Concert.id)):
             return  # never reset live inventory
-        c = Concert(name="ConcertX Live", venue="Narendra Modi Stadium, Ahmedabad",
+        c = Concert(name="SeatRush Live", venue="Narendra Modi Stadium, Ahmedabad",
                     starts_at=datetime(2027, 11, 20, 13, 30, tzinfo=timezone.utc))
         s.add(c)
         s.flush()
