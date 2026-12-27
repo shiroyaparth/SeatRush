@@ -5,3 +5,5 @@ __pycache__/
 node_modules/
 *.zip
 venv/
+
+!.env.example

@@ -1,10 +1,11 @@
-import hashlib, hmac, os, secrets
+import hashlib, hmac, secrets
 from datetime import datetime, timedelta, timezone
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
+from .config import require_jwt_secret
 
-SECRET = os.getenv("JWT_SECRET", "dev-only-secret-change-before-deploying-it")
+SECRET = require_jwt_secret()
 bearer = OAuth2PasswordBearer(tokenUrl="login")
 
 def hash_password(password: str, salt: str | None = None) -> str:

@@ -4,6 +4,7 @@ x-app: &app
     DATABASE_URL: "postgresql+psycopg://seatrush:seatrush@db/seatrush"
     TEST_DATABASE_URL: "postgresql+psycopg://seatrush:seatrush@db/seatrush_test"
     REDIS_URL: "redis://redis:6379/0"
+    JWT_SECRET: "${JWT_SECRET:-}"
   depends_on:
     db:
       condition: service_healthy
