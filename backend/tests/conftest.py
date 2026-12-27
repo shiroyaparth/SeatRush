@@ -71,3 +71,9 @@ def counts():
             x = s.get(TicketSection, section_id)
             return x.available, x.held, x.sold
     return read
+
+@pytest.fixture
+def client():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    return TestClient(app, raise_server_exceptions=False)

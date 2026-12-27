@@ -28,3 +28,10 @@ def test_token_signed_with_the_old_public_secret_is_rejected():
     token = jwt.encode({"sub": "1", "exp": exp}, LEAKED, algorithm="HS256")
     response = TestClient(app).get("/reservations", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 401
+
+
+def test_null_character_in_email_is_rejected_cleanly(client):
+    account = {"email": "a\u0000@b.com", "password": "12345678"}
+    assert client.post("/register", json=account).status_code == 422
+    login = {"username": "a\u0000@b.com", "password": "12345678"}
+    assert client.post("/login", data=login).status_code == 401

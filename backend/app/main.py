@@ -1,5 +1,5 @@
 from typing import Literal
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Path
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
@@ -9,13 +9,14 @@ from .db import Session
 from .models import Concert, Reservation, TicketSection, User
 
 app = FastAPI(title="SeatRush")
+MAX_ID = 2**31 - 1
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 @app.get("/concerts/{concert_id}/sections")
-def sections(concert_id: int):
+def sections(concert_id: int = Path(ge=1, le=MAX_ID)):
     booking.expire()
     with Session() as s:
         if not s.get(Concert, concert_id):
@@ -26,11 +27,11 @@ def sections(concert_id: int):
         return [{k: getattr(r, k) for k in keys} for r in rows]
 
 class Account(BaseModel):
-    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+$")
+    email: str = Field(pattern=r"^[^@\s\x00]+@[^@\s\x00]+$")
     password: str = Field(min_length=8, max_length=128)
 
 class Hold(BaseModel):
-    section_id: int
+    section_id: int = Field(ge=1, le=MAX_ID)
     quantity: int = Field(ge=1, le=10)
 
 class Pay(BaseModel):
@@ -46,18 +47,19 @@ def register(a: Account):
 
 @app.post("/login")
 def login(form: OAuth2PasswordRequestForm = Depends()):
+    if "\x00" in form.username:
+        raise HTTPException(401, "Wrong email or password")
+
     with Session() as s:
         u = s.scalar(select(User).where(User.email == form.username.lower()))
-    if not u or not auth.check_password(form.password, u.password_hash):
-        raise HTTPException(401, "Wrong email or password")
-    return {"access_token": auth.make_token(u.id), "token_type": "bearer"}
 
 @app.post("/reservations", status_code=201)
 def reserve(h: Hold, user: int = Depends(auth.current_user)):
     return {"reservation_id": booking.hold(user, h.section_id, h.quantity)}
 
 @app.post("/reservations/{reservation_id}/pay")
-def pay(reservation_id: int, body: Pay, user: int = Depends(auth.current_user),
+def pay(body: Pay, reservation_id: int = Path(ge=1, le=MAX_ID),
+        user: int = Depends(auth.current_user),
         idempotency_key: str = Header(min_length=8, max_length=64)):
     return booking.pay(user, reservation_id, idempotency_key, body.outcome)
 

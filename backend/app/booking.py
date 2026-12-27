@@ -45,7 +45,10 @@ def hold(user_id: int, section_id: int, quantity: int) -> int:
                             .values(available=Section.available - quantity, held=Section.held + quantity)
                             .returning(Section.concert_id, Section.price_inr)).first()
             if not row:
+                if not s.get(Section, section_id):
+                    raise HTTPException(404, "Section not found")
                 raise HTTPException(409, "Not enough tickets available")
+        
             r = Reservation(user_id=user_id, concert_id=row.concert_id, quantity=quantity,
                             expires_at=func.now() + HOLD)
             s.add(r)
@@ -53,8 +56,13 @@ def hold(user_id: int, section_id: int, quantity: int) -> int:
             s.add(Item(reservation_id=r.id, section_id=section_id, quantity=quantity,
                        unit_price_inr=row.price_inr))
             return r.id
-    except IntegrityError:  # the whole transaction, including the take, is rolled back
-        raise HTTPException(409, "You already have an active booking")
+    except IntegrityError as error:  # the whole transaction, including the take, is rolled back
+        constraint = error.orig.diag.constraint_name
+        if constraint == "uq_one_active":
+         raise HTTPException(409, "You already have an active booking")
+        if constraint == "reservations_user_id_fkey":
+         raise HTTPException(401, "Invalid or expired token")
+        raise
 
 def settle(payment_id: int, result: str):
     with Session.begin() as s:

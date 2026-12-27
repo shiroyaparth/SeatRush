@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from app.db import Session
 from app.models import Concert, Reservation, User
+from app import auth
 
 pytestmark = pytest.mark.usefixtures("seeded")
 
@@ -32,3 +33,25 @@ def test_database_rejects_second_active_reservation_for_same_user():
 
         with pytest.raises(IntegrityError):
             s.flush()
+
+def bearer(user_id):
+    return {"Authorization": f"Bearer {auth.make_token(user_id)}"}
+
+def reserve(client, user_id, section_id):
+    body = {"section_id": section_id, "quantity": 1}
+    return client.post("/reservations", json=body, headers=bearer(user_id))
+
+def test_holding_a_missing_section_returns_404(client, world):
+    _, users = world
+    assert reserve(client, users[0], 999_999).status_code == 404
+
+def test_token_for_a_user_that_does_not_exist_returns_401(client, world):
+    section, _ = world
+    assert reserve(client, 999_999, section).status_code == 401
+
+def test_ids_too_large_for_the_database_return_422(client, world):
+    section, users = world
+    headers = {**bearer(users[0]), "Idempotency-Key": "key-12345"}
+    assert reserve(client, users[0], 2**40).status_code == 422
+    assert client.post(f"/reservations/{2**40}/pay", json={}, headers=headers).status_code == 422
+    assert client.get(f"/concerts/{2**40}/sections").status_code == 422
