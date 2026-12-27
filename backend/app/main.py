@@ -3,7 +3,7 @@ from sqlalchemy import select
 from .db import Session
 from .models import Concert, TicketSection
 
-app = FastAPI(title="ConcertX")
+app = FastAPI(title="SeatRush")
 
 @app.get("/health")
 def health():
