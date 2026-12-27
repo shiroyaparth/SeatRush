@@ -5,3 +5,6 @@ psycopg[binary]
 alembic
 pytest
 httpx
+celery[redis]
+pyjwt
+python-multipart
