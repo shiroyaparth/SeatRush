@@ -7,12 +7,12 @@ from fastapi import (
 )
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from . import auth, booking, config
 from .db import Session
-from .models import Concert, Reservation, TicketSection, User
+from .models import Concert, Reservation, TicketSection, User , Payment, ReservationItem
 
 app = FastAPI(title="SeatRush")
 MAX_ID = 2**31 - 1
@@ -128,3 +128,20 @@ def payment_webhook(
         raise HTTPException(422, "Invalid notification")
 
     booking.check_payment(notice.reference)
+
+@app.get("/reservations/{reservation_id}")
+def reservation_status(reservation_id: int = Path(ge=1, le=MAX_ID),
+                       user: int = Depends(auth.current_user)):
+    """Read-only, so clients can poll it cheaply while a payment is unresolved."""
+    with Session() as s:
+        r = s.get(Reservation, reservation_id)
+        if not r or r.user_id != user:  # same answer, so IDs reveal nothing
+            raise HTTPException(404, "Booking not found")
+        overdue = s.scalar(select(Reservation.expires_at <= func.now()).where(Reservation.id == r.id))
+        payment = s.scalar(select(Payment.status).where(Payment.reservation_id == r.id)
+                           .order_by(Payment.id.desc()).limit(1))
+        items = s.scalars(select(ReservationItem).where(ReservationItem.reservation_id == r.id))
+        return {"id": r.id, "quantity": r.quantity, "expires_at": r.expires_at,
+                "status": "EXPIRED" if r.status == "HELD" and overdue else r.status,
+                "payment": payment,
+                "items": [{"section_id": i.section_id, "quantity": i.quantity} for i in items]}

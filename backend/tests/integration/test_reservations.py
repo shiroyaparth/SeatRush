@@ -5,6 +5,9 @@ from sqlalchemy.exc import IntegrityError
 from app.db import Session
 from app.models import Concert, Reservation, User
 from app import auth
+from datetime import datetime, timedelta, timezone
+from app import auth, booking
+from sqlalchemy import update
 
 pytestmark = pytest.mark.usefixtures("seeded")
 
@@ -55,3 +58,32 @@ def test_ids_too_large_for_the_database_return_422(client, world):
     assert reserve(client, users[0], 2**40).status_code == 422
     assert client.post(f"/reservations/{2**40}/pay", json={}, headers=headers).status_code == 422
     assert client.get(f"/concerts/{2**40}/sections").status_code == 422
+
+def test_owner_can_read_booking_and_payment_status(client, world):
+    section, users = world
+    r = booking.hold(users[0], section, 2)
+    url, headers = f"/reservations/{r}", bearer(users[0])
+    body = client.get(url, headers=headers).json()
+    assert (body["status"], body["payment"]) == ("HELD", None)
+    assert body["items"] == [{"section_id": section, "quantity": 2}]
+    booking.pay(users[0], r, "key-12345", "success")
+    body = client.get(url, headers=headers).json()
+    assert (body["status"], body["payment"]) == ("CONFIRMED", "SUCCEEDED")
+
+def test_another_user_cannot_see_or_pay_a_booking(client, world):
+    section, users = world
+    r = booking.hold(users[0], section, 1)
+    intruder = {**bearer(users[1]), "Idempotency-Key": "key-12345"}
+    assert client.get(f"/reservations/{r}", headers=intruder).status_code == 404
+    assert client.post(f"/reservations/{r}/pay", json={}, headers=intruder).status_code == 404
+    assert client.get("/reservations", headers=intruder).json() == []
+    assert client.get(f"/reservations/{r}").status_code == 401
+
+def test_overdue_hold_reads_as_expired_without_changing_inventory(client, world, counts):
+    section, users = world
+    r = booking.hold(users[0], section, 2)
+    with Session.begin() as s:
+        s.execute(update(Reservation).where(Reservation.id == r)
+                  .values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+    assert client.get(f"/reservations/{r}", headers=bearer(users[0])).json()["status"] == "EXPIRED"
+    assert counts(section) == (8, 2, 0)
