@@ -24,6 +24,8 @@ from app.db import Session, engine
 from app.models import Base, Concert, Payment, Reservation, ReservationItem, TicketSection, User
 from app.seed import seed
 os.environ["JWT_SECRET"] = "test-only-jwt-secret-never-used-outside-pytest"
+os.environ["ALLOW_MOCK_PAYMENTS"] = "true"
+os.environ["PAYMENT_WEBHOOK_SECRET"] = "test-only-webhook-secret-never-used-outside-pytest"
 BACKEND = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(scope="session", autouse=True)

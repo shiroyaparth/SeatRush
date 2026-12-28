@@ -4,6 +4,10 @@ import pytest
 from app import auth, booking, gateway
 from app.db import Session
 from app.models import Reservation
+import hashlib
+import hmac
+import json
+import os
 
 def test_failed_payment_returns_tickets_to_available(world, counts):
     section, users = world
@@ -79,3 +83,45 @@ def test_unresolved_payment_returns_202(client, world):
     headers = {"Authorization": f"Bearer {auth.make_token(user)}", "Idempotency-Key": "key-12345"}
     response = client.post(f"/reservations/{r}/pay", json={"outcome": "timeout"}, headers=headers)
     assert response.status_code == 202
+
+def stuck_payment(world):
+    user, r = hold_two(world)
+    booking.pay(user, r, "key-12345", "timeout")  # charged, but the answer was lost
+    return r, f"{r}:key-12345"
+
+def send_webhook(client, reference, signature=None):
+    body = json.dumps({"reference": reference}).encode()
+    signature = signature or hmac.new(
+        os.environ["PAYMENT_WEBHOOK_SECRET"].encode(), body, hashlib.sha256).hexdigest()
+    return client.post("/webhooks/payment", content=body, headers={"X-Signature": signature})
+
+def test_payments_are_refused_unless_the_mock_is_enabled(client, world, monkeypatch):
+    user, r = hold_two(world)
+    monkeypatch.delenv("ALLOW_MOCK_PAYMENTS")
+    headers = {"Authorization": f"Bearer {auth.make_token(user)}", "Idempotency-Key": "key-12345"}
+    assert client.post(f"/reservations/{r}/pay", json={}, headers=headers).status_code == 503
+    assert booking_status(r) == "HELD"
+    assert gateway.lookup(f"{r}:key-12345") is None
+
+def test_signed_webhook_confirms_once_even_if_repeated(client, world, counts):
+    r, reference = stuck_payment(world)
+    assert send_webhook(client, reference).status_code == 204
+    assert send_webhook(client, reference).status_code == 204
+    assert booking_status(r) == "CONFIRMED"
+    assert counts(world[0]) == (8, 0, 2)
+
+@pytest.mark.parametrize("signature", ["0" * 64, "not-hex"])
+def test_webhook_with_a_bad_signature_changes_nothing(client, world, signature):
+    r, reference = stuck_payment(world)
+    assert send_webhook(client, reference, signature).status_code == 401
+    assert booking_status(r) == "CONFIRMING"
+
+def test_webhook_cannot_settle_a_payment_the_gateway_has_no_record_of(client, world):
+    user, r = hold_two(world)
+    booking.pay(user, r, "key-12345", "timeout_lost")
+    assert send_webhook(client, f"{r}:key-12345").status_code == 204
+    assert booking_status(r) == "CONFIRMING"
+
+def test_webhook_is_closed_without_a_secret(client, monkeypatch):
+    monkeypatch.delenv("PAYMENT_WEBHOOK_SECRET")
+    assert send_webhook(client, "1:x", "0" * 64).status_code == 503

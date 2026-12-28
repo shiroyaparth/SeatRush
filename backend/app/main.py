@@ -1,10 +1,16 @@
+import hashlib
+import hmac
 from typing import Literal
-from fastapi import Depends, FastAPI, Header, HTTPException, Path, Response
+
+from fastapi import (
+    Depends, FastAPI, Header, HTTPException, Path, Request, Response
+)
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel, Field
-from sqlalchemy.exc import IntegrityError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
-from . import auth, booking
+from sqlalchemy.exc import IntegrityError
+
+from . import auth, booking, config
 from .db import Session
 from .models import Concert, Reservation, TicketSection, User
 
@@ -65,6 +71,9 @@ def pay(
     user: int = Depends(auth.current_user),
     idempotency_key: str = Header(min_length=8, max_length=64),
 ):
+    if not config.mock_payments_allowed():
+        raise HTTPException(503, "No payment provider is configured")
+
     result = booking.pay(
         user,
         reservation_id,
@@ -83,3 +92,39 @@ def my_bookings(user: int = Depends(auth.current_user)):
         rows = s.scalars(select(Reservation).where(Reservation.user_id == user).order_by(Reservation.id))
         return [{"id": r.id, "quantity": r.quantity, "status": r.status, "expires_at": r.expires_at}
                 for r in rows]
+class Notice(BaseModel):
+    reference: str = Field(max_length=100, pattern=r"^[^\x00]+$")
+
+
+async def raw_body(request: Request) -> bytes:
+    return await request.body()
+
+
+@app.post("/webhooks/payment", status_code=204)
+def payment_webhook(
+    body: bytes = Depends(raw_body),
+    x_signature: str = Header(),
+):
+    secret = config.webhook_secret()
+
+    if not secret:
+        raise HTTPException(503, "Webhook is not configured")
+
+    expected = hmac.new(
+        secret.encode(),
+        body,
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(
+        x_signature.encode(),
+        expected.encode(),
+    ):
+        raise HTTPException(401, "Bad signature")
+
+    try:
+        notice = Notice.model_validate_json(body)
+    except ValidationError:
+        raise HTTPException(422, "Invalid notification")
+
+    booking.check_payment(notice.reference)

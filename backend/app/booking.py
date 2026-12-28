@@ -81,6 +81,14 @@ def settle(payment_id: int, status: str):
             p.status, r.status = "FAILED", "FAILED"
             _move(s, r.id, "available")
 
+def check_payment(reference: str):
+    """A webhook is only a hint: the answer comes from the gateway's own record."""
+    with Session() as s:
+        payment_id = s.scalar(select(Payment.id).where(Payment.idempotency_key == reference))
+    status = gateway.lookup(reference)
+    if payment_id and status:
+        settle(payment_id, status)
+
 def pay(user_id: int, reservation_id: int, key: str, outcome: str) -> dict:
     key = f"{reservation_id}:{key}"
     with Session.begin() as s:
