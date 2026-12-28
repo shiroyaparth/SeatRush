@@ -1,5 +1,5 @@
 from typing import Literal
-from fastapi import Depends, FastAPI, Header, HTTPException, Path
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
@@ -35,7 +35,7 @@ class Hold(BaseModel):
     quantity: int = Field(ge=1, le=10)
 
 class Pay(BaseModel):
-    outcome: Literal["success", "fail", "timeout"] = "success"
+    outcome: Literal["success", "fail", "timeout", "timeout_lost"] = "success"
 
 @app.post("/register", status_code=201)
 def register(a: Account):
@@ -58,11 +58,24 @@ def reserve(h: Hold, user: int = Depends(auth.current_user)):
     return {"reservation_id": booking.hold(user, h.section_id, h.quantity)}
 
 @app.post("/reservations/{reservation_id}/pay")
-def pay(body: Pay, reservation_id: int = Path(ge=1, le=MAX_ID),
-        user: int = Depends(auth.current_user),
-        idempotency_key: str = Header(min_length=8, max_length=64)):
-    return booking.pay(user, reservation_id, idempotency_key, body.outcome)
+def pay(
+    body: Pay,
+    response: Response,
+    reservation_id: int = Path(ge=1, le=MAX_ID),
+    user: int = Depends(auth.current_user),
+    idempotency_key: str = Header(min_length=8, max_length=64),
+):
+    result = booking.pay(
+        user,
+        reservation_id,
+        idempotency_key,
+        body.outcome,
+    )
 
+    if result["booking"] == "CONFIRMING":
+        response.status_code = 202
+
+    return result
 @app.get("/reservations")
 def my_bookings(user: int = Depends(auth.current_user)):
     booking.expire()
