@@ -1,0 +1,10 @@
+# Load testing only. Use together with docker-compose.yml.
+services:
+  api:
+    environment: &load
+      DATABASE_URL: "postgresql+psycopg://seatrush:seatrush@db/seatrush_load"
+      REDIS_URL: "redis://redis:6379/1"
+      ALLOW_MOCK_PAYMENTS: "true"
+    volumes: ["./backend/loadtest:/app/loadtest"]
+  worker:
+    environment: *load
