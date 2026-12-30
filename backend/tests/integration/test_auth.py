@@ -35,3 +35,13 @@ def test_null_character_in_email_is_rejected_cleanly(client):
     assert client.post("/register", json=account).status_code == 422
     login = {"username": "a\u0000@b.com", "password": "12345678"}
     assert client.post("/login", data=login).status_code == 401
+
+def test_login_issues_a_working_token_only_for_the_right_password(client):
+    account = {"email": "a@b.com", "password": "right-password"}
+    assert client.post("/register", json=account).status_code == 201
+    wrong = {"username": "a@b.com", "password": "wrong-password"}
+    assert client.post("/login", data=wrong).status_code == 401
+    right = {"username": "a@b.com", "password": "right-password"}
+    token = client.post("/login", data=right).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/reservations", headers=headers).status_code == 200

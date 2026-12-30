@@ -58,6 +58,9 @@ def login(form: OAuth2PasswordRequestForm = Depends()):
 
     with Session() as s:
         u = s.scalar(select(User).where(User.email == form.username.lower()))
+    if not u or not auth.check_password(form.password, u.password_hash):
+        raise HTTPException(401, "Wrong email or password")
+    return {"access_token": auth.make_token(u.id), "token_type": "bearer"}
 
 @app.post("/reservations", status_code=201)
 def reserve(h: Hold, user: int = Depends(auth.current_user)):
