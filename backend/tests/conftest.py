@@ -16,6 +16,7 @@ if not (make_url(TEST_DATABASE_URL).database or "").endswith("_test"):
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
 import pytest
+import redis
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import delete, select, text
@@ -26,6 +27,10 @@ from app.seed import seed
 os.environ["JWT_SECRET"] = "test-only-jwt-secret-never-used-outside-pytest"
 os.environ["ALLOW_MOCK_PAYMENTS"] = "true"
 os.environ["PAYMENT_WEBHOOK_SECRET"] = "test-only-webhook-secret-never-used-outside-pytest"
+TEST_REDIS_URL = os.getenv("TEST_REDIS_URL", "redis://localhost:6379/15")
+if not TEST_REDIS_URL.endswith("/15"):
+    raise RuntimeError("Refusing to run: tests may only use Redis database 15")
+os.environ["REDIS_URL"] = TEST_REDIS_URL
 BACKEND = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(scope="session", autouse=True)
@@ -79,3 +84,7 @@ def client():
     from fastapi.testclient import TestClient
     from app.main import app
     return TestClient(app, raise_server_exceptions=False)
+
+@pytest.fixture(autouse=True)
+def empty_redis():
+    redis.Redis.from_url(TEST_REDIS_URL).flushdb()

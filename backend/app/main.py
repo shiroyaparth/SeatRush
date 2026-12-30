@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import auth, booking, config
+from . import auth, booking, config, ratelimit
 from .db import Session
 from .models import Concert, Reservation, TicketSection, User , Payment, ReservationItem
 
@@ -52,16 +52,28 @@ def register(a: Account):
         raise HTTPException(409, "Email already registered")
 
 @app.post("/login")
-def login(form: OAuth2PasswordRequestForm = Depends()):
+def login(
+    request: Request,
+    form: OAuth2PasswordRequestForm = Depends(),
+):
+    address = request.client.host
+    ratelimit.count_login_attempt(address, form.username)
+
     if "\x00" in form.username:
         raise HTTPException(401, "Wrong email or password")
 
     with Session() as s:
         u = s.scalar(select(User).where(User.email == form.username.lower()))
+
     if not u or not auth.check_password(form.password, u.password_hash):
         raise HTTPException(401, "Wrong email or password")
-    return {"access_token": auth.make_token(u.id), "token_type": "bearer"}
 
+    ratelimit.login_succeeded(address, form.username)
+
+    return {
+        "access_token": auth.make_token(u.id),
+        "token_type": "bearer",
+    }
 @app.post("/reservations", status_code=201)
 def reserve(h: Hold, user: int = Depends(auth.current_user)):
     return {"reservation_id": booking.hold(user, h.section_id, h.quantity)}

@@ -18,7 +18,7 @@ Concert ticket booking by block, with 5-minute holds and at most 10 tickets per 
 - Payments are idempotent. Unknown results are reconciled with the gateway's records,
   and tickets stay locked until the answer is certain.
 - Planned: a waiting room to admit users at a rate the service can handle.
-- Planned: a cached seat map and rate limiting in Redis.
+- Planned:- Logins are rate limited in Redis. A cached seat map is planned.
 - Planned: load testing. No capacity figures have been measured yet.
 
 ## Limitations
