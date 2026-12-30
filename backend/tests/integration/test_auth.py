@@ -45,3 +45,11 @@ def test_login_issues_a_working_token_only_for_the_right_password(client):
     token = client.post("/login", data=right).json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
     assert client.get("/reservations", headers=headers).status_code == 200
+    
+@pytest.mark.parametrize("body", [
+    b'{"email":"\\ud800@b.com","password":"12345678"}',
+    b'{"email":"a@b.com","password":"\\ud8001234567"}',
+])
+def test_invalid_unicode_in_registration_returns_422(client, body):
+    headers = {"Content-Type": "application/json"}
+    assert client.post("/register", content=body, headers=headers).status_code == 422

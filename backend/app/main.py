@@ -1,6 +1,8 @@
 import hashlib
 import hmac
 from typing import Literal
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from fastapi import (
     Depends, FastAPI, Header, HTTPException, Path, Request, Response
@@ -16,6 +18,12 @@ from .models import Concert, Reservation, TicketSection, User , Payment, Reserva
 
 app = FastAPI(title="SeatRush")
 MAX_ID = 2**31 - 1
+
+@app.exception_handler(RequestValidationError)
+def invalid_request(request, error: RequestValidationError):
+    """Never echo the input: it may hold a password or text that cannot be encoded."""
+    details = [{"loc": e["loc"], "msg": e["msg"]} for e in error.errors()]
+    return JSONResponse({"detail": details}, status_code=422)
 
 @app.get("/health")
 def health():
