@@ -1,0 +1,17 @@
+# Load test baseline (30 December 2026)
+
+Laptop: Ryzen 5 5600H, 16 GB RAM (Docker limit 7.46 GiB). Locust 2.49.0 ran on the
+same machine. One Uvicorn process. Each run lasted 2 minutes, including a 20 s ramp.
+
+| Users | Requests | Failed | Successful req/s | List p95 | Hold p95 | Pay p95 | Inventory check |
+|---:|---:|---:|---:|---:|---:|---:|---|
+| 1,000 | 13,622 | 0 | 113 | 6.7 s | 13 s | 13 s | Passed |
+| 5,000 | 57,860 | 46,846 | 90 | n/a | 38 s | 38 s | Passed |
+| 10,000 | 58,221 | 47,706 | 84 | n/a | 39 s | 39 s | Passed |
+
+## Notes
+- All failures were `status 0` (no HTTP response) on section listing. Cause not yet known.
+- Locust warned of CPU above 90% at 5,000 and 10,000 users, so those runs are limited
+  by the shared laptop as well as the app.
+- List percentiles are omitted where most list requests failed.
+- These results do not show support for 500,000 users.
