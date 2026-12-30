@@ -10,6 +10,19 @@ from . import gateway
 
 HOLD = timedelta(minutes=5)
 log = logging.getLogger(__name__)
+BATCH = 500  # holds released per transaction
+
+def expire() -> int:
+    """Release every overdue hold, one short transaction per batch."""
+    total = 0
+    while True:
+        released = _expire_batch()
+        total += released
+        if released < BATCH:
+            break
+    if total:
+        log.info("expired_holds=%s", total)
+    return total
 
 def _move(s, reservation_id: int, to: str):
     """Move a reservation's held tickets to 'available' or 'sold'."""
@@ -19,7 +32,7 @@ def _move(s, reservation_id: int, to: str):
         s.execute(update(Section).where(Section.id == i.section_id)
                   .values({Section.held: Section.held - i.quantity, column: column + i.quantity}))
 
-def expire() -> int:
+def _expire_batch() -> int:
     """Release overdue holds. Safe with many workers: each row is claimed by only one."""
     with Session.begin() as s:
         rows = s.scalars(select(Reservation)
@@ -80,6 +93,7 @@ def settle(payment_id: int, status: str):
         else:  # FAILED or CANCELLED: the gateway guarantees no money was taken
             p.status, r.status = "FAILED", "FAILED"
             _move(s, r.id, "available")
+        log.info("booking=%s payment=%s", r.id, p.status)
 
 def check_payment(reference: str):
     """A webhook is only a hint: the answer comes from the gateway's own record."""

@@ -125,3 +125,10 @@ def test_webhook_cannot_settle_a_payment_the_gateway_has_no_record_of(client, wo
 def test_webhook_is_closed_without_a_secret(client, monkeypatch):
     monkeypatch.delenv("PAYMENT_WEBHOOK_SECRET")
     assert send_webhook(client, "1:x", "0" * 64).status_code == 503
+
+def test_payment_outcome_is_logged(world, caplog):
+    user, r = hold_two(world)
+    with caplog.at_level("INFO", logger="app.booking"):
+        booking.pay(user, r, "key-12345", "success")
+    assert f"booking={r} payment=SUCCEEDED" in caplog.text
+    assert "key-12345" not in caplog.text
