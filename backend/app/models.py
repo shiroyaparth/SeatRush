@@ -74,3 +74,13 @@ class Payment(Base):
     created_at: Mapped[datetime] = col(server_default=func.now())
     __table_args__ = (
         Check("status IN ('PENDING','SUCCEEDED','FAILED','UNKNOWN','REFUNDED')", name="ck_pay_status"),)
+
+class GatewayCharge(Base):
+    """The mock provider's own records. SeatRush code reads them only through gateway.py."""
+    __tablename__ = "gateway_charges"
+    reference: Mapped[str] = col(primary_key=True)
+    amount_inr: Mapped[int | None]  # empty when cancelled before any charge
+    status: Mapped[str]
+    created_at: Mapped[datetime] = col(server_default=func.now())
+    __table_args__ = (
+        Check("status IN ('SUCCEEDED','FAILED','CANCELLED')", name="ck_charge_status"),)

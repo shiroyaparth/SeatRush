@@ -1,21 +1,36 @@
+import hashlib
+import hmac
 from typing import Literal
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from fastapi import (
+    Depends, FastAPI, Header, HTTPException, Path, Request, Response
+)
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import select
-from . import auth, booking
+
+from . import auth, booking, config, ratelimit
 from .db import Session
-from .models import Concert, Reservation, TicketSection, User
+from .models import Concert, Reservation, TicketSection, User , Payment, ReservationItem
 
 app = FastAPI(title="SeatRush")
+MAX_ID = 2**31 - 1
+
+@app.exception_handler(RequestValidationError)
+def invalid_request(request, error: RequestValidationError):
+    """Never echo the input: it may hold a password or text that cannot be encoded."""
+    details = [{"loc": e["loc"], "msg": e["msg"]} for e in error.errors()]
+    return JSONResponse({"detail": details}, status_code=422)
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 @app.get("/concerts/{concert_id}/sections")
-def sections(concert_id: int):
+def sections(concert_id: int = Path(ge=1, le=MAX_ID)):
     booking.expire()
     with Session() as s:
         if not s.get(Concert, concert_id):
@@ -26,15 +41,15 @@ def sections(concert_id: int):
         return [{k: getattr(r, k) for k in keys} for r in rows]
 
 class Account(BaseModel):
-    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+$")
+    email: str = Field(pattern=r"^[^@\s\x00]+@[^@\s\x00]+$")
     password: str = Field(min_length=8, max_length=128)
 
 class Hold(BaseModel):
-    section_id: int
+    section_id: int = Field(ge=1, le=MAX_ID)
     quantity: int = Field(ge=1, le=10)
 
 class Pay(BaseModel):
-    outcome: Literal["success", "fail", "timeout"] = "success"
+    outcome: Literal["success", "fail", "timeout", "timeout_lost"] = "success"
 
 @app.post("/register", status_code=201)
 def register(a: Account):
@@ -45,22 +60,54 @@ def register(a: Account):
         raise HTTPException(409, "Email already registered")
 
 @app.post("/login")
-def login(form: OAuth2PasswordRequestForm = Depends()):
+def login(
+    request: Request,
+    form: OAuth2PasswordRequestForm = Depends(),
+):
+    address = request.client.host
+    ratelimit.count_login_attempt(address, form.username)
+
+    if "\x00" in form.username:
+        raise HTTPException(401, "Wrong email or password")
+
     with Session() as s:
         u = s.scalar(select(User).where(User.email == form.username.lower()))
+
     if not u or not auth.check_password(form.password, u.password_hash):
         raise HTTPException(401, "Wrong email or password")
-    return {"access_token": auth.make_token(u.id), "token_type": "bearer"}
 
+    ratelimit.login_succeeded(address, form.username)
+
+    return {
+        "access_token": auth.make_token(u.id),
+        "token_type": "bearer",
+    }
 @app.post("/reservations", status_code=201)
 def reserve(h: Hold, user: int = Depends(auth.current_user)):
     return {"reservation_id": booking.hold(user, h.section_id, h.quantity)}
 
 @app.post("/reservations/{reservation_id}/pay")
-def pay(reservation_id: int, body: Pay, user: int = Depends(auth.current_user),
-        idempotency_key: str = Header(min_length=8, max_length=64)):
-    return booking.pay(user, reservation_id, idempotency_key, body.outcome)
+def pay(
+    body: Pay,
+    response: Response,
+    reservation_id: int = Path(ge=1, le=MAX_ID),
+    user: int = Depends(auth.current_user),
+    idempotency_key: str = Header(min_length=8, max_length=64),
+):
+    if not config.mock_payments_allowed():
+        raise HTTPException(503, "No payment provider is configured")
 
+    result = booking.pay(
+        user,
+        reservation_id,
+        idempotency_key,
+        body.outcome,
+    )
+
+    if result["booking"] == "CONFIRMING":
+        response.status_code = 202
+
+    return result
 @app.get("/reservations")
 def my_bookings(user: int = Depends(auth.current_user)):
     booking.expire()
@@ -68,3 +115,56 @@ def my_bookings(user: int = Depends(auth.current_user)):
         rows = s.scalars(select(Reservation).where(Reservation.user_id == user).order_by(Reservation.id))
         return [{"id": r.id, "quantity": r.quantity, "status": r.status, "expires_at": r.expires_at}
                 for r in rows]
+class Notice(BaseModel):
+    reference: str = Field(max_length=100, pattern=r"^[^\x00]+$")
+
+
+async def raw_body(request: Request) -> bytes:
+    return await request.body()
+
+
+@app.post("/webhooks/payment", status_code=204)
+def payment_webhook(
+    body: bytes = Depends(raw_body),
+    x_signature: str = Header(),
+):
+    secret = config.webhook_secret()
+
+    if not secret:
+        raise HTTPException(503, "Webhook is not configured")
+
+    expected = hmac.new(
+        secret.encode(),
+        body,
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(
+        x_signature.encode(),
+        expected.encode(),
+    ):
+        raise HTTPException(401, "Bad signature")
+
+    try:
+        notice = Notice.model_validate_json(body)
+    except ValidationError:
+        raise HTTPException(422, "Invalid notification")
+
+    booking.check_payment(notice.reference)
+
+@app.get("/reservations/{reservation_id}")
+def reservation_status(reservation_id: int = Path(ge=1, le=MAX_ID),
+                       user: int = Depends(auth.current_user)):
+    """Read-only, so clients can poll it cheaply while a payment is unresolved."""
+    with Session() as s:
+        r = s.get(Reservation, reservation_id)
+        if not r or r.user_id != user:  # same answer, so IDs reveal nothing
+            raise HTTPException(404, "Booking not found")
+        overdue = s.scalar(select(Reservation.expires_at <= func.now()).where(Reservation.id == r.id))
+        payment = s.scalar(select(Payment.status).where(Payment.reservation_id == r.id)
+                           .order_by(Payment.id.desc()).limit(1))
+        items = s.scalars(select(ReservationItem).where(ReservationItem.reservation_id == r.id))
+        return {"id": r.id, "quantity": r.quantity, "expires_at": r.expires_at,
+                "status": "EXPIRED" if r.status == "HELD" and overdue else r.status,
+                "payment": payment,
+                "items": [{"section_id": i.section_id, "quantity": i.quantity} for i in items]}

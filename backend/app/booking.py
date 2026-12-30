@@ -5,8 +5,24 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from .db import Session
 from .models import Payment, Reservation, ReservationItem as Item, TicketSection as Section
+import logging
+from . import gateway
 
 HOLD = timedelta(minutes=5)
+log = logging.getLogger(__name__)
+BATCH = 500  # holds released per transaction
+
+def expire() -> int:
+    """Release every overdue hold, one short transaction per batch."""
+    total = 0
+    while True:
+        released = _expire_batch()
+        total += released
+        if released < BATCH:
+            break
+    if total:
+        log.info("expired_holds=%s", total)
+    return total
 
 def _move(s, reservation_id: int, to: str):
     """Move a reservation's held tickets to 'available' or 'sold'."""
@@ -16,7 +32,7 @@ def _move(s, reservation_id: int, to: str):
         s.execute(update(Section).where(Section.id == i.section_id)
                   .values({Section.held: Section.held - i.quantity, column: column + i.quantity}))
 
-def expire() -> int:
+def _expire_batch() -> int:
     """Release overdue holds. Safe with many workers: each row is claimed by only one."""
     with Session.begin() as s:
         rows = s.scalars(select(Reservation)
@@ -45,7 +61,10 @@ def hold(user_id: int, section_id: int, quantity: int) -> int:
                             .values(available=Section.available - quantity, held=Section.held + quantity)
                             .returning(Section.concert_id, Section.price_inr)).first()
             if not row:
+                if not s.get(Section, section_id):
+                    raise HTTPException(404, "Section not found")
                 raise HTTPException(409, "Not enough tickets available")
+        
             r = Reservation(user_id=user_id, concert_id=row.concert_id, quantity=quantity,
                             expires_at=func.now() + HOLD)
             s.add(r)
@@ -53,23 +72,36 @@ def hold(user_id: int, section_id: int, quantity: int) -> int:
             s.add(Item(reservation_id=r.id, section_id=section_id, quantity=quantity,
                        unit_price_inr=row.price_inr))
             return r.id
-    except IntegrityError:  # the whole transaction, including the take, is rolled back
-        raise HTTPException(409, "You already have an active booking")
+    except IntegrityError as error:  # the whole transaction, including the take, is rolled back
+        constraint = error.orig.diag.constraint_name
+        if constraint == "uq_one_active":
+         raise HTTPException(409, "You already have an active booking")
+        if constraint == "reservations_user_id_fkey":
+         raise HTTPException(401, "Invalid or expired token")
+        raise
 
-def settle(payment_id: int, result: str):
+def settle(payment_id: int, status: str):
+    """Apply the gateway's final answer. Safe to call more than once."""
     with Session.begin() as s:
         p = s.get(Payment, payment_id)
         r = s.get(Reservation, p.reservation_id, with_for_update=True)
         if r.status != "CONFIRMING":
             return  # already settled
-        if result == "success":
+        if status == "SUCCEEDED":
             p.status, r.status = "SUCCEEDED", "CONFIRMED"
             _move(s, r.id, "sold")
-        elif result == "fail":
+        else:  # FAILED or CANCELLED: the gateway guarantees no money was taken
             p.status, r.status = "FAILED", "FAILED"
             _move(s, r.id, "available")
-        else:  # timeout: we don't know yet, so keep the tickets locked
-            p.status = "UNKNOWN"
+        log.info("booking=%s payment=%s", r.id, p.status)
+
+def check_payment(reference: str):
+    """A webhook is only a hint: the answer comes from the gateway's own record."""
+    with Session() as s:
+        payment_id = s.scalar(select(Payment.id).where(Payment.idempotency_key == reference))
+    status = gateway.lookup(reference)
+    if payment_id and status:
+        settle(payment_id, status)
 
 def pay(user_id: int, reservation_id: int, key: str, outcome: str) -> dict:
     key = f"{reservation_id}:{key}"
@@ -90,16 +122,26 @@ def pay(user_id: int, reservation_id: int, key: str, outcome: str) -> dict:
             s.add(p)
             s.flush()
     if new:  # the gateway is called outside any database transaction
-        settle(p.id, outcome)  # mock gateway: the caller picks the answer
-    with Session() as s:
+        try:
+            status = gateway.charge(key, p.amount_inr, outcome)
+        except gateway.GatewayTimeout:
+            with Session.begin() as s:  # only if nothing has settled it meanwhile
+                s.execute(update(Payment).where(Payment.id == p.id, Payment.status == "PENDING")
+                          .values(status="UNKNOWN"))
+        else:
+            settle(p.id, status)
+    with Session() as s:  # runs for new and repeated requests alike
         return {"payment": s.get(Payment, p.id).status,
                 "booking": s.get(Reservation, reservation_id).status}
 
 def reconcile(older_than=timedelta(seconds=30)):
     with Session() as s:
-        stuck = s.execute(select(Payment.id, Payment.status).where(
+        stuck = s.execute(select(Payment.id, Payment.idempotency_key).where(
             Payment.status.in_(["PENDING", "UNKNOWN"]),
             Payment.created_at <= func.now() - older_than)).all()
-    for payment_id, status in stuck:
-        # Mock gateway lookup: a timeout was charged; a crash before any answer was not.
-        settle(payment_id, "success" if status == "UNKNOWN" else "fail")
+    for payment_id, reference in stuck:
+        try:
+            # returns the real result if charged, otherwise blocks any later charge
+            settle(payment_id, gateway.cancel(reference))
+        except Exception:  # keep the tickets locked and try again on the next run
+            log.exception("Could not reconcile payment %s", payment_id)
