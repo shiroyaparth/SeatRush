@@ -15,3 +15,12 @@ same machine. One Uvicorn process. Each run lasted 2 minutes, including a 20 s r
   by the shared laptop as well as the app.
 - List percentiles are omitted where most list requests failed.
 - These results do not show support for 500,000 users.
+
+## Change 1: four API processes (1,000 users)
+
+Connection pool of 10 + 5 overflow per process; 2 Celery processes.
+
+| | Requests/s | Failed | List p95 | Hold p95 | Pay p95 | Inventory check |
+|---|---:|---:|---:|---:|---:|---|
+| Before | 113 | 0 | 6.7 s | 13 s | 13 s | Passed |
+| After | 301 | 0 | 2.1 s | 3.4 s | 3.8 s | Passed |
