@@ -12,9 +12,10 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import auth, booking, config, ratelimit
+from . import auth, booking, cache, config, ratelimit
 from .db import Session
 from .models import Concert, Reservation, TicketSection, User , Payment, ReservationItem
+import json
 
 app = FastAPI(title="SeatRush")
 MAX_ID = 2**31 - 1
@@ -31,14 +32,18 @@ def health():
 
 @app.get("/concerts/{concert_id}/sections")
 def sections(concert_id: int = Path(ge=1, le=MAX_ID)):
-    booking.expire()
-    with Session() as s:
-        if not s.get(Concert, concert_id):
+    body = cache.get(concert_id)
+
+    if body is None:
+        rows = booking.list_sections(concert_id)
+
+        if rows is None:
             raise HTTPException(404, "Concert not found")
-        rows = s.scalars(select(TicketSection).where(TicketSection.concert_id == concert_id)
-                         .order_by(TicketSection.id))
-        keys = ("id", "code", "name", "price_inr", "total", "available", "held", "sold")
-        return [{k: getattr(r, k) for k in keys} for r in rows]
+
+        body = json.dumps(rows)
+        cache.put(concert_id, body)
+
+    return Response(body, media_type="application/json")
 
 class Account(BaseModel):
     email: str = Field(pattern=r"^[^@\s\x00]+@[^@\s\x00]+$")
@@ -52,7 +57,9 @@ class Pay(BaseModel):
     outcome: Literal["success", "fail", "timeout", "timeout_lost"] = "success"
 
 @app.post("/register", status_code=201)
-def register(a: Account):
+def register(request: Request, a: Account):
+    ratelimit.limit(f"register:{request.client.host}",
+                    ratelimit.REGISTRATIONS, ratelimit.REGISTRATION_WINDOW)
     try:
         with Session.begin() as s:
             s.add(User(email=a.email.lower(), password_hash=auth.hash_password(a.password)))
@@ -84,6 +91,7 @@ def login(
     }
 @app.post("/reservations", status_code=201)
 def reserve(h: Hold, user: int = Depends(auth.current_user)):
+    ratelimit.limit(f"hold:{user}", ratelimit.HOLDS, ratelimit.HOLD_WINDOW)
     return {"reservation_id": booking.hold(user, h.section_id, h.quantity)}
 
 @app.post("/reservations/{reservation_id}/pay")

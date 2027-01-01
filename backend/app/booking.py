@@ -4,7 +4,13 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from .db import Session
-from .models import Payment, Reservation, ReservationItem as Item, TicketSection as Section
+from .models import (
+    Concert,
+    Payment,
+    Reservation,
+    ReservationItem as Item,
+    TicketSection as Section,
+)
 import logging
 from . import gateway
 
@@ -49,10 +55,55 @@ def _expire_batch() -> int:
                       .values(held=Section.held - q, available=Section.available + q))
         return len(rows)
 
-def hold(user_id: int, section_id: int, quantity: int) -> int:
+def list_sections(concert_id: int) -> list[dict] | None:
+    """Read-only. Tickets in overdue holds are counted as available."""
+
+    overdue = (
+        select(
+            Item.section_id,
+            func.sum(Item.quantity).label("quantity"),
+        )
+        .join(Reservation, Reservation.id == Item.reservation_id)
+        .where(
+            Reservation.status == "HELD",
+            Reservation.expires_at <= func.now(),
+        )
+        .group_by(Item.section_id)
+        .subquery()
+    )
+
+    with Session() as s:
+        if not s.get(Concert, concert_id):
+            return None
+
+        rows = s.execute(
+            select(
+                Section,
+                func.coalesce(overdue.c.quantity, 0),
+            )
+            .outerjoin(overdue, overdue.c.section_id == Section.id)
+            .where(Section.concert_id == concert_id)
+            .order_by(Section.id)
+        ).all()
+
+    return [
+        {
+            "id": x.id,
+            "code": x.code,
+            "name": x.name,
+            "price_inr": x.price_inr,
+            "total": x.total,
+            "available": x.available + q,
+            "held": x.held - q,
+            "sold": x.sold,
+        }
+        for x, q in rows
+    ]
+
+def _try_hold(user_id: int, section_id: int, quantity: int) -> int:
+    
     if not 1 <= quantity <= 10:
         raise HTTPException(422, "Choose 1 to 10 tickets")
-    expire()
     try:
         with Session.begin() as s:
             # one atomic check-and-take: cannot oversell
@@ -79,6 +130,15 @@ def hold(user_id: int, section_id: int, quantity: int) -> int:
         if constraint == "reservations_user_id_fkey":
          raise HTTPException(401, "Invalid or expired token")
         raise
+
+def hold(user_id: int, section_id: int, quantity: int) -> int:
+    """Release overdue holds only if they might be what is blocking this one."""
+    try:
+        return _try_hold(user_id, section_id, quantity)
+    except HTTPException as refusal:
+        if refusal.status_code != 409 or not expire():
+            raise
+    return _try_hold(user_id, section_id, quantity)
 
 def settle(payment_id: int, status: str):
     """Apply the gateway's final answer. Safe to call more than once."""

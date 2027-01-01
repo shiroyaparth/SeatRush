@@ -3,6 +3,9 @@ x-app: &app
   environment:
     DATABASE_URL: "postgresql+psycopg://seatrush:seatrush@db/seatrush"
     TEST_DATABASE_URL: "postgresql+psycopg://seatrush:seatrush@db/seatrush_test"
+    WEB_CONCURRENCY: "4"  # API processes (read by uvicorn)
+    DB_POOL_SIZE: "10"
+    DB_MAX_OVERFLOW: "5"
     REDIS_URL: "redis://redis:6379/0"
     TEST_REDIS_URL: "redis://redis:6379/15"
     JWT_SECRET: "${JWT_SECRET:-}"
@@ -39,4 +42,4 @@ services:
 
   worker:
     <<: *app
-    command: celery -A app.tasks worker -B --loglevel=info
+    command: celery -A app.tasks worker -B --concurrency=2 --loglevel=info

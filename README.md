@@ -14,12 +14,24 @@ Concert ticket booking by block, with 5-minute holds and at most 10 tickets per 
 
 ## Design note: 50,000 tickets, 500,000 users
 - PostgreSQL is the only authority on inventory; one atomic update takes tickets.
-- Holds expire after 5 minutes; a Celery worker releases them in batches.
-- Payments are idempotent. Unknown results are reconciled with the gateway's records,
-  and tickets stay locked until the answer is certain.
+- Holds last 5 minutes. A worker releases them, and a refused booking triggers cleanup.
+- Payments are idempotent; unknown results are reconciled with the gateway's records.
+- The section list is cached in Redis for 1 second and never used to decide a sale.
+- Logins, booking and registration are rate limited.
 - Planned: a waiting room to admit users at a rate the service can handle.
-- Planned:- Logins are rate limited in Redis. A cached seat map is planned.
-- Planned: load testing. No capacity figures have been measured yet.
+
+## Load test results
+1,000 virtual users, 2-minute runs, median of three. Ryzen 5 5600H, 16 GB RAM, with
+Locust on the same laptop.
+
+| | Successful req/s | List p95 | Hold p95 | Pay p95 |
+|---|---:|---:|---:|---:|
+| Before tuning | 109 | 6.6 s | 13 s | 13 s |
+| After tuning | 406 | 1.0 s | 1.5 s | 1.8 s |
+
+All six inventory checks passed. One "after" run had 0.33% failed requests with no
+HTTP response (cause unknown), and all "after" runs exceeded 90% CPU.
+These results do not show support for 500,000 users.
 
 ## Limitations
-The payment gateway is a mock. There is no frontend yet.
+The payment gateway is a mock. There is no waiting room or frontend yet.

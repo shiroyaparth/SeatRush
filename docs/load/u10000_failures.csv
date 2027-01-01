@@ -1,0 +1,2 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+GET,list sections,CatchResponseError('status 0'),47706,2026-12-30T08:53:50Z,2026-12-30T08:55:47Z
