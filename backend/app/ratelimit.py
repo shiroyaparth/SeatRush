@@ -33,3 +33,17 @@ def login_succeeded(address: str, email: str) -> None:
         store.pipeline().delete(account).decr(per_address).execute()
     except redis.RedisError:
         pass  # the counters expire on their own
+
+HOLDS, HOLD_WINDOW = 20, 60                     # per user per minute
+REGISTRATIONS, REGISTRATION_WINDOW = 10, 3600   # per client address per hour
+
+def limit(name: str, maximum: int, window: int) -> None:
+    """For booking and registration. Unlike login, allow the request if Redis is down."""
+    try:
+        count, _, ttl = (store.pipeline()
+                         .incr(name).expire(name, window, nx=True).ttl(name).execute())
+    except redis.RedisError:
+        return  # the database still enforces every booking rule
+    if count > maximum:
+        raise HTTPException(429, "Too many requests. Try again later.",
+                            headers={"Retry-After": str(ttl)})

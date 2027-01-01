@@ -57,7 +57,9 @@ class Pay(BaseModel):
     outcome: Literal["success", "fail", "timeout", "timeout_lost"] = "success"
 
 @app.post("/register", status_code=201)
-def register(a: Account):
+def register(request: Request, a: Account):
+    ratelimit.limit(f"register:{request.client.host}",
+                    ratelimit.REGISTRATIONS, ratelimit.REGISTRATION_WINDOW)
     try:
         with Session.begin() as s:
             s.add(User(email=a.email.lower(), password_hash=auth.hash_password(a.password)))
@@ -89,6 +91,7 @@ def login(
     }
 @app.post("/reservations", status_code=201)
 def reserve(h: Hold, user: int = Depends(auth.current_user)):
+    ratelimit.limit(f"hold:{user}", ratelimit.HOLDS, ratelimit.HOLD_WINDOW)
     return {"reservation_id": booking.hold(user, h.section_id, h.quantity)}
 
 @app.post("/reservations/{reservation_id}/pay")
