@@ -33,3 +33,11 @@ Connection pool of 10 + 5 overflow per process; 2 Celery processes.
 
 Locust warned of CPU above 90% in this run, so timings may be distorted.
 Failures were `status 0` on section listing; cause not yet known.
+
+## Change 3: expiry during booking only after a conflict (1,000 users)
+
+| Requests/s | Failed | List p95 | Hold p95 | Pay p95 | Inventory check |
+|---:|---:|---:|---:|---:|---|
+| 387 | 0 | 1.1 s | 1.5 s | 1.9 s | Passed |
+
+No clear gain: results are mixed against change 2, from one run each with CPU above 90%.

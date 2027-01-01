@@ -100,10 +100,10 @@ def list_sections(concert_id: int) -> list[dict] | None:
         for x, q in rows
     ]
 
-def hold(user_id: int, section_id: int, quantity: int) -> int:
+def _try_hold(user_id: int, section_id: int, quantity: int) -> int:
+    
     if not 1 <= quantity <= 10:
         raise HTTPException(422, "Choose 1 to 10 tickets")
-    expire()
     try:
         with Session.begin() as s:
             # one atomic check-and-take: cannot oversell
@@ -130,6 +130,15 @@ def hold(user_id: int, section_id: int, quantity: int) -> int:
         if constraint == "reservations_user_id_fkey":
          raise HTTPException(401, "Invalid or expired token")
         raise
+
+def hold(user_id: int, section_id: int, quantity: int) -> int:
+    """Release overdue holds only if they might be what is blocking this one."""
+    try:
+        return _try_hold(user_id, section_id, quantity)
+    except HTTPException as refusal:
+        if refusal.status_code != 409 or not expire():
+            raise
+    return _try_hold(user_id, section_id, quantity)
 
 def settle(payment_id: int, status: str):
     """Apply the gateway's final answer. Safe to call more than once."""
