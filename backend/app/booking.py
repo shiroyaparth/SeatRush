@@ -4,7 +4,13 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from .db import Session
-from .models import Payment, Reservation, ReservationItem as Item, TicketSection as Section
+from .models import (
+    Concert,
+    Payment,
+    Reservation,
+    ReservationItem as Item,
+    TicketSection as Section,
+)
 import logging
 from . import gateway
 
@@ -48,6 +54,51 @@ def _expire_batch() -> int:
             s.execute(update(Section).where(Section.id == section_id)
                       .values(held=Section.held - q, available=Section.available + q))
         return len(rows)
+
+def list_sections(concert_id: int) -> list[dict] | None:
+    """Read-only. Tickets in overdue holds are counted as available."""
+
+    overdue = (
+        select(
+            Item.section_id,
+            func.sum(Item.quantity).label("quantity"),
+        )
+        .join(Reservation, Reservation.id == Item.reservation_id)
+        .where(
+            Reservation.status == "HELD",
+            Reservation.expires_at <= func.now(),
+        )
+        .group_by(Item.section_id)
+        .subquery()
+    )
+
+    with Session() as s:
+        if not s.get(Concert, concert_id):
+            return None
+
+        rows = s.execute(
+            select(
+                Section,
+                func.coalesce(overdue.c.quantity, 0),
+            )
+            .outerjoin(overdue, overdue.c.section_id == Section.id)
+            .where(Section.concert_id == concert_id)
+            .order_by(Section.id)
+        ).all()
+
+    return [
+        {
+            "id": x.id,
+            "code": x.code,
+            "name": x.name,
+            "price_inr": x.price_inr,
+            "total": x.total,
+            "available": x.available + q,
+            "held": x.held - q,
+            "sold": x.sold,
+        }
+        for x, q in rows
+    ]
 
 def hold(user_id: int, section_id: int, quantity: int) -> int:
     if not 1 <= quantity <= 10:

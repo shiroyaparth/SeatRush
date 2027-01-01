@@ -24,3 +24,12 @@ Connection pool of 10 + 5 overflow per process; 2 Celery processes.
 |---|---:|---:|---:|---:|---:|---|
 | Before | 113 | 0 | 6.7 s | 13 s | 13 s | Passed |
 | After | 301 | 0 | 2.1 s | 3.4 s | 3.8 s | Passed |
+
+## Change 2: section listing cached for 1 second (1,000 users)
+
+| Requests/s | Failed | List p95 | Hold p95 | Pay p95 | Inventory check |
+|---:|---:|---:|---:|---:|---|
+| 418 | 42 (0.08%) | 2.0 s | 1.6 s | 2.2 s | Passed |
+
+Locust warned of CPU above 90% in this run, so timings may be distorted.
+Failures were `status 0` on section listing; cause not yet known.
