@@ -1,0 +1,7 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+POST,pay,"CatchResponseError(""ConnectionError: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"")",2,2027-01-01T12:03:40Z,2027-01-01T12:03:40Z
+GET,list sections,"CatchResponseError(""ConnectionError: ('Connection aborted.', ConnectionAbortedError(10053, 'An established connection was aborted by the software in your host machine', None, 10053, None))"")",195,2027-01-01T12:03:32Z,2027-01-01T12:04:41Z
+GET,list sections,"CatchResponseError(""ConnectionError: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"")",94,2027-01-01T12:03:35Z,2027-01-01T12:04:41Z
+POST,pay,"CatchResponseError(""ConnectionError: ('Connection aborted.', ConnectionAbortedError(10053, 'An established connection was aborted by the software in your host machine', None, 10053, None))"")",2,2027-01-01T12:03:35Z,2027-01-01T12:03:37Z
+POST,hold,"CatchResponseError(""ConnectionError: ('Connection aborted.', ConnectionAbortedError(10053, 'An established connection was aborted by the software in your host machine', None, 10053, None))"")",10,2027-01-01T12:03:35Z,2027-01-01T12:03:39Z
+POST,hold,"CatchResponseError(""ConnectionError: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"")",14,2027-01-01T12:03:39Z,2027-01-01T12:03:41Z

@@ -3,7 +3,7 @@ import csv
 import random
 import uuid
 from pathlib import Path
-
+from errors import describe  # Locust puts this folder on the import path
 from locust import HttpUser, between, task
 from locust.exception import StopUser
 
@@ -24,8 +24,10 @@ class Buyer(HttpUser):
             if response.status_code in expected:
                 response.success()
                 return response
-            response.failure(f"status {response.status_code}")
-
+            if response.status_code:
+                response.failure(f"status {response.status_code}")
+            else:  # no HTTP response at all: say why
+                response.failure(describe(response.error))
     def sections(self):
         return self.send("GET", "/concerts/1/sections", "list sections", (200,))
 
