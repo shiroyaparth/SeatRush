@@ -1,0 +1,4 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+GET,list sections,"CatchResponseError(""ConnectionError: ('Connection aborted.', ConnectionAbortedError(10053, 'An established connection was aborted by the software in your host machine', None, 10053, None))"")",227,2027-01-02T11:27:21Z,2027-01-02T11:29:09Z
+GET,list sections,"CatchResponseError(""ConnectionError: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"")",55,2027-01-02T11:27:33Z,2027-01-02T11:29:10Z
+POST,hold,"CatchResponseError(""ConnectionError: ('Connection aborted.', ConnectionAbortedError(10053, 'An established connection was aborted by the software in your host machine', None, 10053, None))"")",7,2027-01-02T11:28:18Z,2027-01-02T11:28:18Z
