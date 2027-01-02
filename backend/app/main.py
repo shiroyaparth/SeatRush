@@ -3,16 +3,17 @@ import hmac
 from typing import Literal
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+import redis
 
 from fastapi import (
-    Depends, FastAPI, Header, HTTPException, Path, Request, Response
+    Depends, FastAPI, Header, HTTPException, Path, Request, Response, Query
 )
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import auth, booking, cache, config, ratelimit
+from . import auth, booking, cache, config, ratelimit , waiting_room
 from .db import Session
 from .models import Concert, Reservation, TicketSection, User , Payment, ReservationItem
 import json
@@ -176,3 +177,38 @@ def reservation_status(reservation_id: int = Path(ge=1, le=MAX_ID),
                 "status": "EXPIRED" if r.status == "HELD" and overdue else r.status,
                 "payment": payment,
                 "items": [{"section_id": i.section_id, "quantity": i.quantity} for i in items]}
+
+
+class Join(BaseModel):
+    concert_id: int = Field(ge=1, le=MAX_ID)
+
+
+@app.exception_handler(redis.RedisError)
+def redis_unavailable(request, error):
+    return JSONResponse(
+        {"detail": "The waiting room is temporarily unavailable"},
+        status_code=503
+    )
+
+
+@app.post("/queue/join")
+def join_queue(body: Join, user: int = Depends(auth.current_user)):
+    with Session() as s:
+        if not s.get(Concert, body.concert_id):
+            raise HTTPException(404, "Concert not found")
+
+    return {"position": waiting_room.join(body.concert_id, user)}
+
+
+@app.get("/queue/status")
+def queue_status(
+    concert_id: int = Query(ge=1, le=MAX_ID),
+    user: int = Depends(auth.current_user)
+):
+    """Redis only, so thousands of people can poll without touching PostgreSQL."""
+    position = waiting_room.position(concert_id, user)
+
+    if position is None:
+        raise HTTPException(404, "You are not in the queue")
+
+    return {"position": position}
